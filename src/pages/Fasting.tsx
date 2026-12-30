@@ -12,6 +12,7 @@ import {
   Select,
   TextInput,
 } from '@/components/ui';
+import { TimeInput } from '@/components/ui/fields';
 import { MEAL_SUGGESTIONS, PLATE_PARTS, SLOT_LABEL } from '@/data/meals';
 import { getFastingStatus, getFastingWindows, isFastingDayRespected } from '@/lib/fasting';
 import { createId } from '@/lib/id';
@@ -81,7 +82,7 @@ export function Fasting() {
   const [editing, setEditing] = useState<Meal | null>(null);
   const [foodsText, setFoodsText] = useState('');
 
-  const recentDays = useMemo(() => history.slice(-7), [history]);
+  const recentDays = useMemo(() => [...history.filter((record) => record.date !== day.date), day].slice(-7), [history, day]);
   const respectedCount = recentDays.filter((record) => isFastingDayRespected(settings, record)).length;
 
   const openEditor = (meal: Meal) => {
@@ -297,7 +298,7 @@ export function Fasting() {
         </div>
       </div>
 
-      <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.name ? 'Modifier le repas' : 'Nouveau repas'}>
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title={day.meals.some((meal) => meal.id === editing?.id) ? 'Modifier le repas' : 'Nouveau repas'}>
         {editing ? (
           <div className="space-y-3">
             <Field label="Nom du repas">
@@ -326,7 +327,7 @@ export function Fasting() {
               </Field>
               <Field label="Heure">
                 {(id) => (
-                  <TextInput id={id} type="time" value={editing.time} onChange={(event) => setEditing({ ...editing, time: event.target.value })} />
+                  <TimeInput id={id} value={editing.time} onValue={(time) => setEditing({ ...editing, time })} />
                 )}
               </Field>
             </div>

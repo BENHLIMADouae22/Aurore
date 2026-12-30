@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import { Check, Droplets, Trash2 } from 'lucide-react';
-import { Button, Card, Chip, EmptyState, Field, ProgressRing, SectionTitle, Select, TextInput, Toggle } from '@/components/ui';
-import { GLASS_SIZES, QUICK_WATER_AMOUNTS } from '@/config/defaults';
+import { Button, Card, Chip, EmptyState, Field, ProgressRing, SectionTitle, Select, Toggle } from '@/components/ui';
+import { NumberInput } from '@/components/ui/fields';
+import { GLASS_SIZES, QUICK_WATER_AMOUNTS, LIMITS } from '@/config/defaults';
 import { buildWaterSlots, redistributeRemaining, summarizeHydration } from '@/lib/hydration';
 import { formatMl } from '@/lib/format';
-import { formatTime, minutesOfDay } from '@/lib/time';
+import { formatTime, minutesOfDay, parseTime } from '@/lib/time';
 import { useApp } from '@/state/AppStore';
 import { useNow } from '@/state/useNow';
 
@@ -20,7 +21,9 @@ export function Hydration() {
   );
 
   const missed = slots.filter(
-    (slot) => slot.minutes < minute && (day.events[slot.id]?.status ?? 'pending') === 'pending',
+    (slot) =>
+      slot.minutes + (day.events[slot.id]?.snoozeMinutes ?? 0) < minute &&
+      !['done', 'skipped'].includes(day.events[slot.id]?.status ?? 'pending'),
   ).length;
 
   return (
@@ -59,7 +62,7 @@ export function Hydration() {
             <p className="text-sm text-plum-500 dark:text-blush-200/80">
               {summary.reached
                 ? 'Objectif atteint, bravo. Continuez à boire selon votre soif.'
-                : `Il reste ${formatMl(summary.remainingMl)} à boire avant ${settings.dayEnd}.`}
+                : `Il reste ${formatMl(summary.remainingMl)} à boire${minute < parseTime(settings.dayEnd) ? ` avant ${settings.dayEnd}` : ' aujourd’hui'}.`}
             </p>
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -73,15 +76,7 @@ export function Hydration() {
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Objectif quotidien (ml)">
                 {(id) => (
-                  <TextInput
-                    id={id}
-                    type="number"
-                    min={500}
-                    max={4000}
-                    step={50}
-                    value={settings.waterGoalMl}
-                    onChange={(event) => updateSettings({ waterGoalMl: Number(event.target.value) })}
-                  />
+                  <NumberInput id={id} min={LIMITS.waterGoalMl[0]} max={LIMITS.waterGoalMl[1]} step={50} value={settings.waterGoalMl} onValue={(value) => updateSettings({ waterGoalMl: value })} />
                 )}
               </Field>
               <Field label="Contenance du verre">
@@ -105,7 +100,7 @@ export function Hydration() {
               checked={settings.hydrationDuringLunch}
               onChange={(next) => updateSettings({ hydrationDuringLunch: next })}
               label="Rappels pendant le déjeuner"
-              description="Désactivé par défaut : aucune prise n’est programmée entre midi et 13 h."
+              description={`Désactivé par défaut : aucune prise n’est programmée entre ${settings.lunchStart} et ${settings.lunchEnd}.`}
             />
           </div>
         </div>
@@ -145,7 +140,6 @@ export function Hydration() {
                       variant="primary"
                       icon={<Check size={14} aria-hidden="true" />}
                       onClick={() => {
-                        addWater(slot.volumeMl, slot.id);
                         setEventStatus(slot.id, 'done');
                       }}
                     >

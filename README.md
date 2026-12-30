@@ -32,7 +32,7 @@ Prérequis : Node.js 18 ou plus récent.
 
 | Page | Rôle |
 | --- | --- |
-| Tableau de bord | Activité en cours, prochaine action avec compte à rebours, minuteur, anneaux eau et jeûne, progression du jour, chronologie, actions rapides |
+| Tableau de bord | Compagnon 3D, activité en cours, prochaine action avec compte à rebours, minuteur, anneaux eau et jeûne, progression du jour, chronologie, actions rapides |
 | Planning | Détail présence / déjeuner / temps de travail réel, chronologie complète avec Terminé, Reporter, Ignorer |
 | Concentration | Minuteur 50/10 (ou 25/5, 45/10, libre), tâches priorisées reliées aux sessions |
 | Hydratation | Objectif 1,5 L, six prises programmées, ajout rapide, report intelligent, journal, animation de réussite |
@@ -41,6 +41,17 @@ Prérequis : Node.js 18 ou plus récent.
 | Statistiques | Résumé du jour et graphiques sur sept jours (eau, concentration, mouvements, jeûne) |
 | Paramètres | Horaires, cycles, hydratation, mouvements, jeûne, notifications, sons, thème, langue, données |
 | Onboarding | Cinq étapes de configuration au premier lancement |
+
+### Le compagnon 3D
+
+À chaque rappel (pause, eau, mouvement, déjeuner, fin de journée), un personnage 3D surgit
+en bas de l'écran, mime l'action et propose « C'est fait », « Dans 5 min » ou « Passer ».
+Il est construit en code avec Three.js, chargé à la demande, sans modèle à télécharger.
+
+- **Fenêtre flottante** : « Garder le compagnon à l'écran » l'affiche par-dessus vos autres
+  applications (Chrome ou Edge sur ordinateur, API Document Picture-in-Picture).
+- **Voix** : lecture des messages à voix haute, désactivée par défaut.
+- **Sobriété** : « Réduire les animations » le fige ; il peut être entièrement désactivé.
 
 Valeurs par défaut : journée 09:00–15:30 (6 h 30 de présence), déjeuner 12:00–13:00,
 5 h 30 de travail réel, 1,5 L d'eau réparti en six prises (09:15, 10:15, 11:15, 13:15,
@@ -71,6 +82,8 @@ aurore/
     │   ├── hydration.ts            # répartition et rattrapage des prises d'eau
     │   ├── fasting.ts              # fenêtres et état du jeûne
     │   ├── focus.ts                # minuteur et restauration d'état
+    │   ├── dayActions.ts           # effets de Terminé, Reporter, Ignorer, Annuler
+    │   ├── companion.ts            # répliques et file de messages du compagnon
     │   ├── notifications.ts        # permissions, notifications système, vibration
     │   ├── sound.ts                # sons synthétisés par type d'alarme
     │   ├── format.ts · id.ts
@@ -84,7 +97,7 @@ aurore/
     │   ├── useScheduler.ts         # moteur d'alarmes
     │   └── useNow.ts · useTheme.ts · useMediaQuery.ts
     ├── data/                       # mouvements, repas, données de démonstration
-    ├── components/                 # ui/, layout/, dashboard/, movements/
+    ├── components/                 # ui/, layout/, dashboard/, movements/, companion/ (3D)
     ├── pages/                      # les neuf écrans
     └── __tests__/                  # suite Vitest
 ```
@@ -132,7 +145,7 @@ Aucun navigateur ne garantit le déclenchement d'une alarme lorsque l'applicatio
 **entièrement fermée** : l'application ne le promet donc pas. Dans ce cas, les actions
 manquées sont visibles au retour, et l'état des permissions est affiché en clair dans
 les paramètres. Si les notifications système sont refusées ou indisponibles, les mêmes
-rappels s'affichent en bannière interne, avec les mêmes boutons.
+rappels passent par le compagnon (ou une bannière s'il est désactivé), avec les mêmes boutons.
 
 ---
 
@@ -142,7 +155,7 @@ rappels s'affichent en bannière interne, avec les mêmes boutons.
 npm test
 ```
 
-67 tests couvrent notamment :
+91 tests couvrent notamment :
 
 | Sujet | Fichier |
 | --- | --- |
@@ -153,7 +166,21 @@ npm test
 | Report d'une notification et réordonnancement de la file | `notifications.test.ts` |
 | Persistance IndexedDB et mémoire, migration des réglages | `storage.test.ts` |
 | Affichage responsive, navigation, lien d'évitement | `responsive.test.tsx` |
+| Effets des actions du jour, reports, annulations, jeûne sur minuit | `dayActions.test.ts` |
+| Répliques et file du compagnon | `companion.test.ts` |
+| Non-régression : tableau de bord, minuteur, saisies | `regressions.test.tsx` |
 | Rendu et interactions des neuf pages | `pages.test.tsx` |
+
+---
+
+## Pistes d'évolution
+
+- Import d'une sauvegarde JSON (l'export existe déjà).
+- Mouvements guidés en 3D : le compagnon exécute chacun des neuf exercices.
+- Séries et objectifs hebdomadaires, avec un bilan de fin de semaine.
+- Jours travaillés et horaires différents selon le jour.
+- Personnalisation du compagnon : tenue, coiffure, prénom.
+- Synchronisation entre appareils, par une nouvelle implémentation de `StorageAdapter`.
 
 ---
 

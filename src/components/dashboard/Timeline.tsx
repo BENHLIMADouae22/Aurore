@@ -1,7 +1,7 @@
 import { Activity, Check, Coffee, Droplets, Moon, Salad, SkipForward, Sunrise, Timer, Undo2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button, Chip, cx } from '@/components/ui';
-import type { EventKind, TimelineEntry } from '@/lib/schedule';
+import { effectiveEnd, type EventKind, type TimelineEntry } from '@/lib/schedule';
 import { formatTime } from '@/lib/time';
 import type { EventState, EventStatus } from '@/types';
 
@@ -36,6 +36,9 @@ const STATUS_LABEL: Record<EventStatus, string> = {
   snoozed: 'Reporté',
 };
 
+/** On laisse quelques minutes avant de parler de retard. */
+const LATE_AFTER_MINUTES = 5;
+
 interface TimelineProps {
   entries: TimelineEntry[];
   events: Record<string, EventState>;
@@ -57,7 +60,9 @@ export function Timeline({ entries, events, nowMinute, onStatus, limit }: Timeli
         const state = events[entry.id];
         const status: EventStatus = state?.status ?? 'pending';
         const isPast = entry.effectiveStart <= nowMinute;
-        const isCurrent = entry.end > entry.start && nowMinute >= entry.effectiveStart && nowMinute < entry.end;
+        const isCurrent = entry.end > entry.start && nowMinute >= entry.effectiveStart && nowMinute < effectiveEnd(entry);
+        const isLate =
+          entry.actionable && nowMinute > effectiveEnd(entry) + LATE_AFTER_MINUTES && (status === 'pending' || status === 'snoozed');
 
         return (
           <li key={entry.id} className="relative flex gap-3 rounded-xl px-1 py-2">
@@ -86,6 +91,7 @@ export function Timeline({ entries, events, nowMinute, onStatus, limit }: Timeli
                   {entry.title}
                 </p>
                 {isCurrent ? <Chip tone="blush">en cours</Chip> : null}
+                {isLate ? <Chip tone="peach">en retard</Chip> : null}
                 {status !== 'pending' ? <Chip tone="neutral">{STATUS_LABEL[status]}</Chip> : null}
               </div>
               <p className="mt-0.5 text-sm text-plum-400 dark:text-blush-200/70">{entry.detail}</p>
@@ -95,7 +101,7 @@ export function Timeline({ entries, events, nowMinute, onStatus, limit }: Timeli
                   <Button size="sm" variant="primary" icon={<Check size={14} aria-hidden="true" />} onClick={() => onStatus(entry.id, 'done')}>
                     Terminé
                   </Button>
-                  <Button size="sm" icon={<Undo2 size={14} aria-hidden="true" />} onClick={() => onStatus(entry.id, 'snoozed', 5)}>
+                  <Button size="sm" icon={<Undo2 size={14} aria-hidden="true" />} onClick={() => onStatus(entry.id, 'snoozed')}>
                     Reporter
                   </Button>
                   <Button
@@ -107,6 +113,16 @@ export function Timeline({ entries, events, nowMinute, onStatus, limit }: Timeli
                     Ignorer
                   </Button>
                 </div>
+              ) : null}
+              {status === 'done' || status === 'skipped' ? (
+                <button
+                  type="button"
+                  className="mt-1 text-xs text-plum-500 underline dark:text-blush-200"
+                  aria-label={`Annuler : ${entry.title}`}
+                  onClick={() => onStatus(entry.id, 'pending')}
+                >
+                  Annuler
+                </button>
               ) : null}
             </div>
           </li>

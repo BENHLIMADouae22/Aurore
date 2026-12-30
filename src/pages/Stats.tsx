@@ -67,12 +67,15 @@ function BarChart({
           const value = valueOf(stat);
           const height = Math.max(3, (value / safeMax) * 100);
           return (
-            <li key={stat.date} className="flex flex-1 flex-col items-center gap-1.5">
+            <li key={stat.date} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
               <span className="text-[0.66rem] tabular-nums text-plum-400 dark:text-blush-200/70">{value > 0 ? format(value) : '—'}</span>
-              <span
-                className="w-full rounded-t-lg transition-[height] duration-500"
-                style={{ height: `${height}%`, backgroundImage: `linear-gradient(to top, ${colors[0]}, ${colors[1]})` }}
-              />
+              <span className="flex min-h-0 w-full flex-1 items-end">
+                <span
+                  data-bar
+                  className="w-full rounded-t-lg transition-[height] duration-500"
+                  style={{ height: `${height}%`, backgroundImage: `linear-gradient(to top, ${colors[0]}, ${colors[1]})` }}
+                />
+              </span>
               <span className="text-[0.66rem] text-plum-400 dark:text-blush-200/70">{formatWeekday(dateFromKey(stat.date))}</span>
             </li>
           );

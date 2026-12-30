@@ -106,6 +106,8 @@ export function redistributeRemaining(
 ): WaterSlot[] {
   const remaining = Math.max(0, settings.waterGoalMl - consumedMl);
   if (remaining === 0) return [];
+  // Journée finie : proposer six verres d'affilée n'aurait pas de sens.
+  if (nowMinute + 10 > parseTime(settings.dayEnd)) return [];
 
   const glass = clamp(settings.glassSizeMl, 50, settings.waterGoalMl);
   const count = Math.max(1, Math.ceil(remaining / glass));

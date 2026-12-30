@@ -27,6 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
   shortBreakMinutes: 10,
   longBreakMinutes: 20,
   sessionsBeforeLongBreak: 3,
+  autoStartBreaks: true,
+  autoStartFocus: false,
 
   waterGoalMl: 1500,
   glassSizeMl: 250,
@@ -54,10 +56,25 @@ export const DEFAULT_SETTINGS: Settings = {
   volume: 0.6,
   vibration: true,
 
+  companionEnabled: true,
+  companionVoice: false,
+
   theme: 'system',
   reduceMotion: false,
   weightTracking: false,
 };
+
+/** Bornes communes aux champs numériques et à la relecture des réglages stockés. */
+export const LIMITS = {
+  focusMinutes: [5, 120],
+  shortBreakMinutes: [1, 30],
+  longBreakMinutes: [5, 60],
+  sessionsBeforeLongBreak: [1, 8],
+  waterGoalMl: [500, 4000],
+  movementIntervalMinutes: [15, 180],
+  movementDurationMinutes: [1, 10],
+  lastMealReminderMinutes: [10, 180],
+} as const satisfies Partial<Record<keyof Settings, readonly [number, number]>>;
 
 export const QUICK_WATER_AMOUNTS = [150, 250, 330, 500] as const;
 export const GLASS_SIZES = [150, 200, 250, 330, 500, 750] as const;

@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { Button, Card, Chip, EmptyState, Field, SectionTitle, Select, TextInput, cx } from '@/components/ui';
+import { NumberInput } from '@/components/ui/fields';
 import { FocusTimer } from '@/components/dashboard/FocusTimer';
-import { FOCUS_PROFILES } from '@/config/defaults';
-import { createTimer } from '@/lib/focus';
+import { FOCUS_PROFILES, LIMITS } from '@/config/defaults';
 import { useApp } from '@/state/AppStore';
 import type { Priority, Task } from '@/types';
 
@@ -44,7 +44,6 @@ export function Focus() {
       longBreakMinutes: profile.longBreakMinutes,
       sessionsBeforeLongBreak: profile.sessionsBeforeLongBreak,
     });
-    setTimer(createTimer({ ...settings, ...profile }, 'focus', { taskId: timer.taskId, completedSessions: timer.completedSessions }));
   };
 
   return (
@@ -75,38 +74,17 @@ export function Focus() {
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <Field label="Concentration (min)">
               {(id) => (
-                <TextInput
-                  id={id}
-                  type="number"
-                  min={5}
-                  max={120}
-                  value={settings.focusMinutes}
-                  onChange={(event) => updateSettings({ focusMinutes: Number(event.target.value) })}
-                />
+                <NumberInput id={id} min={LIMITS.focusMinutes[0]} max={LIMITS.focusMinutes[1]} value={settings.focusMinutes} onValue={(value) => updateSettings({ focusMinutes: value })} />
               )}
             </Field>
             <Field label="Pause courte (min)">
               {(id) => (
-                <TextInput
-                  id={id}
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={settings.shortBreakMinutes}
-                  onChange={(event) => updateSettings({ shortBreakMinutes: Number(event.target.value) })}
-                />
+                <NumberInput id={id} min={LIMITS.shortBreakMinutes[0]} max={LIMITS.shortBreakMinutes[1]} value={settings.shortBreakMinutes} onValue={(value) => updateSettings({ shortBreakMinutes: value })} />
               )}
             </Field>
             <Field label="Pause longue (min)">
               {(id) => (
-                <TextInput
-                  id={id}
-                  type="number"
-                  min={5}
-                  max={60}
-                  value={settings.longBreakMinutes}
-                  onChange={(event) => updateSettings({ longBreakMinutes: Number(event.target.value) })}
-                />
+                <NumberInput id={id} min={LIMITS.longBreakMinutes[0]} max={LIMITS.longBreakMinutes[1]} value={settings.longBreakMinutes} onValue={(value) => updateSettings({ longBreakMinutes: value })} />
               )}
             </Field>
           </div>
@@ -137,15 +115,7 @@ export function Focus() {
           </Field>
           <Field label="Sessions">
             {(id) => (
-              <TextInput
-                id={id}
-                type="number"
-                min={1}
-                max={8}
-                value={sessions}
-                onChange={(event) => setSessions(Number(event.target.value))}
-                className="w-24"
-              />
+              <NumberInput id={id} min={1} max={8} value={sessions} onValue={setSessions} className="w-24" />
             )}
           </Field>
           <Button type="submit" variant="primary" icon={<Plus size={16} aria-hidden="true" />}>
@@ -169,7 +139,10 @@ export function Focus() {
                 size="sm"
                 variant={task.completed ? 'primary' : 'secondary'}
                 aria-label={task.completed ? 'Marquer comme à faire' : 'Marquer comme terminée'}
-                onClick={() => updateTask({ ...task, completed: !task.completed })}
+                onClick={() => {
+                  updateTask({ ...task, completed: !task.completed });
+                  if (!task.completed && timer.taskId === task.id) setTimer({ ...timer, taskId: null });
+                }}
               >
                 <Check size={15} aria-hidden="true" />
               </Button>
@@ -182,11 +155,14 @@ export function Focus() {
                 size="sm"
                 variant="ghost"
                 onClick={() => setTimer({ ...timer, taskId: task.id })}
-                disabled={task.completed}
+                disabled={task.completed || timer.taskId === task.id}
               >
-                Associer
+                {timer.taskId === task.id ? 'Associée' : 'Associer'}
               </Button>
-              <Button size="sm" variant="ghost" aria-label={`Supprimer ${task.title}`} onClick={() => removeTask(task.id)}>
+              <Button size="sm" variant="ghost" aria-label={`Supprimer ${task.title}`} onClick={() => {
+                  removeTask(task.id);
+                  if (timer.taskId === task.id) setTimer({ ...timer, taskId: null });
+                }}>
                 <Trash2 size={15} aria-hidden="true" />
               </Button>
             </li>

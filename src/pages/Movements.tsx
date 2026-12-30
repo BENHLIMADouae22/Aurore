@@ -5,26 +5,25 @@ import { MovementIllustration } from '@/components/movements/illustrations';
 import { MOVEMENTS, suggestMovement } from '@/data/movements';
 import { formatClock } from '@/lib/time';
 import { playChime, unlockAudio } from '@/lib/sound';
+import { useNow } from '@/state/useNow';
 import { useApp } from '@/state/AppStore';
 import type { MovementDefinition } from '@/types';
 
-function MovementCard({ movement, onReplace }: { movement: MovementDefinition; onReplace: () => void }) {
+function MovementCard({ movement, onReplace }: { movement: MovementDefinition; onReplace?: () => void }) {
   const { logMovement, settings, pushAlert } = useApp();
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // On garde l'heure de fin : le décompte reste juste même si l'onglet est ralenti.
+  const [endsAt, setEndsAt] = useState<number | null>(null);
+  const now = useNow(500);
+  const secondsLeft = endsAt === null ? null : Math.max(0, Math.ceil((endsAt - now.getTime()) / 1000));
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    if (secondsLeft === null) return;
-    if (secondsLeft <= 0) {
-      setSecondsLeft(null);
-      setDone(true);
-      logMovement(movement.id, movement.durationSeconds);
-      if (settings.soundEnabled) playChime('movement', settings.volume);
-      pushAlert({ title: 'Mouvement terminé', body: `${movement.name} · c’est noté.`, actionable: false });
-      return;
-    }
-    const id = window.setTimeout(() => setSecondsLeft((value) => (value === null ? null : value - 1)), 1000);
-    return () => window.clearTimeout(id);
+    if (secondsLeft === null || secondsLeft > 0) return;
+    setEndsAt(null);
+    setDone(true);
+    logMovement(movement.id, movement.durationSeconds);
+    if (settings.soundEnabled) playChime('movement', settings.volume);
+    pushAlert({ title: 'Mouvement terminé', body: `${movement.name} · c’est noté.`, actionable: false });
   }, [secondsLeft, movement, logMovement, settings.soundEnabled, settings.volume, pushAlert]);
 
   return (
@@ -62,20 +61,20 @@ function MovementCard({ movement, onReplace }: { movement: MovementDefinition; o
             onClick={() => {
               void unlockAudio();
               setDone(false);
-              setSecondsLeft(movement.durationSeconds);
+              setEndsAt(Date.now() + movement.durationSeconds * 1000);
             }}
           >
             Commencer
           </Button>
         ) : (
-          <span className="font-mono text-2xl tabular-nums text-plum-700 dark:text-cream-50" aria-live="polite">
+          <span className="font-mono text-2xl tabular-nums text-plum-700 dark:text-cream-50" role="timer">
             {formatClock(secondsLeft * 1000)}
           </span>
         )}
         <Button
           icon={<Check size={15} aria-hidden="true" />}
           onClick={() => {
-            setSecondsLeft(null);
+            setEndsAt(null);
             setDone(true);
             logMovement(movement.id, movement.durationSeconds);
           }}
@@ -86,15 +85,17 @@ function MovementCard({ movement, onReplace }: { movement: MovementDefinition; o
           variant="ghost"
           icon={<Undo2 size={15} aria-hidden="true" />}
           onClick={() => {
-            setSecondsLeft(null);
+            setEndsAt(null);
             pushAlert({ title: 'Mouvement reporté', body: 'Il vous sera reproposé à la prochaine micro-pause.', actionable: false });
           }}
         >
           Reporter
         </Button>
-        <Button variant="ghost" icon={<RefreshCw size={15} aria-hidden="true" />} onClick={onReplace}>
-          Remplacer
-        </Button>
+        {onReplace ? (
+          <Button variant="ghost" icon={<RefreshCw size={15} aria-hidden="true" />} onClick={onReplace}>
+            Remplacer
+          </Button>
+        ) : null}
       </div>
     </Card>
   );
@@ -121,9 +122,9 @@ export function Movements() {
       </Card>
 
       <ul className="grid gap-5 lg:grid-cols-2">
-        <MovementCard movement={featured} onReplace={() => setFeaturedIndex((index) => index + 1)} />
+        <MovementCard key={featured.id} movement={featured} onReplace={() => setFeaturedIndex((index) => index + 1)} />
         {others.map((movement) => (
-          <MovementCard key={movement.id} movement={movement} onReplace={() => setFeaturedIndex((index) => index + 1)} />
+          <MovementCard key={movement.id} movement={movement} />
         ))}
       </ul>
 

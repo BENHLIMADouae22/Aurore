@@ -1,5 +1,5 @@
-import type { Settings } from '@/types';
-import { clamp, formatDuration, formatTime, isWithin, parseTime } from './time';
+import type { EventState, Settings } from '@/types';
+import { MINUTES_PER_DAY, clamp, formatDuration, formatTime, isWithin, parseTime } from './time';
 import { buildWaterSlots } from './hydration';
 
 export type BlockKind = 'focus' | 'shortBreak' | 'longBreak' | 'lunch';
@@ -244,6 +244,7 @@ export function buildSchedule(settings: Settings): ScheduleEvent[] {
 
   const eatingStart = parseTime(settings.eatingStart);
   const eatingEnd = parseTime(settings.eatingEnd);
+  const closingReminder = (eatingEnd - settings.lastMealReminderMinutes + MINUTES_PER_DAY) % MINUTES_PER_DAY;
 
   events.push({
     id: 'eating-open',
@@ -258,8 +259,8 @@ export function buildSchedule(settings: Settings): ScheduleEvent[] {
   events.push({
     id: 'eating-closing',
     kind: 'eatingClosing',
-    start: eatingEnd - settings.lastMealReminderMinutes,
-    end: eatingEnd - settings.lastMealReminderMinutes,
+    start: closingReminder,
+    end: closingReminder,
     title: 'Dernier repas bientôt',
     detail: `La fenêtre se referme à ${formatTime(eatingEnd)}`,
     actionable: false,
@@ -291,13 +292,36 @@ export function applySnooze(events: ScheduleEvent[], snoozeByEvent: Record<strin
 
 /** Bloc en cours (concentration, pause ou déjeuner) à un instant donné. */
 export function getCurrentBlock(events: ScheduleEvent[], minute: number): ScheduleEvent | null {
-  const blocks = events.filter((e) => e.end > e.start);
+  // La micro-pause se déroule à l'intérieur d'une pause : c'est la pause qui est « en cours ».
+  const blocks = events.filter((e) => e.end > e.start && e.kind !== 'movement');
   return blocks.find((e) => minute >= e.start && minute < e.end) ?? null;
 }
 
-/** Prochain évènement ponctuel ou bloc à venir. */
-export function getNextEvent(entries: TimelineEntry[], minute: number): TimelineEntry | null {
-  return entries.find((e) => e.effectiveStart > minute) ?? null;
+/** Prochain évènement ponctuel ou bloc à venir, sans ceux déjà faits ou ignorés. */
+export function getNextEvent(
+  entries: TimelineEntry[],
+  minute: number,
+  events: Record<string, EventState> = {},
+): TimelineEntry | null {
+  return entries.find((e) => e.effectiveStart > minute && !isClosed(events[e.id])) ?? null;
+}
+
+function isClosed(state: EventState | undefined): boolean {
+  return state?.status === 'done' || state?.status === 'skipped';
+}
+
+/** Actions dues et non traitées, la plus récente en premier (reports échus compris). */
+export function getDueActions(
+  entries: TimelineEntry[],
+  minute: number,
+  events: Record<string, EventState>,
+): TimelineEntry[] {
+  return entries.filter((e) => e.actionable && e.effectiveStart <= minute && !isClosed(events[e.id])).reverse();
+}
+
+/** Fin réelle d'un évènement, report compris. */
+export function effectiveEnd(entry: TimelineEntry): number {
+  return entry.end + entry.effectiveStart - entry.start;
 }
 
 export function isLunchTime(settings: Settings, minute: number): boolean {

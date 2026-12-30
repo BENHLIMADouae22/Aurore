@@ -12,6 +12,10 @@ export function parseTime(value: TimeString): number {
   return hours * 60 + minutes;
 }
 
+export function isValidTime(value: unknown): value is TimeString {
+  return typeof value === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(value.trim());
+}
+
 /** Convertit 570 en "09:30". Gère les débordements au-delà de minuit. */
 export function formatTime(totalMinutes: number): TimeString {
   const normalized = ((Math.round(totalMinutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { Button, Chip, cx } from '@/components/ui';
 import { useApp } from '@/state/AppStore';
 import { useNow } from '@/state/useNow';
+import { greetingFor } from '@/lib/companion';
 import { formatLongDate } from '@/lib/time';
 import { notificationSupport } from '@/lib/notifications';
 
@@ -59,8 +60,22 @@ function Brand() {
   );
 }
 
+const NOTE_DURATION_MS = 8000;
+
 function AlertStack() {
   const { alerts, dismissAlert, setEventStatus } = useApp();
+
+  // Une simple information s'efface seule ; une action attend une réponse.
+  const note = alerts.find((alert) => !alert.actionable);
+  const noteId = note?.id;
+  const noteDate = note?.createdAt;
+  useEffect(() => {
+    if (!noteId) return;
+    const timeout = window.setTimeout(() => dismissAlert(noteId), NOTE_DURATION_MS);
+    return () => window.clearTimeout(timeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteId, noteDate]);
+
   if (alerts.length === 0) return null;
 
   return (
@@ -94,7 +109,7 @@ function AlertStack() {
               <Button
                 size="sm"
                 onClick={() => {
-                  setEventStatus(alert.eventId as string, 'snoozed', 5);
+                  setEventStatus(alert.eventId as string, 'snoozed');
                   dismissAlert(alert.id);
                 }}
               >
@@ -200,7 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <div className="hidden lg:block">
               <p className="eyebrow">{formatLongDate(now)}</p>
-              <h1 className="text-2xl">Bonjour, belle journée</h1>
+              <h1 className="text-2xl">{greetingFor(now.getHours())}</h1>
             </div>
             <div className="flex items-center gap-2">
               <Chip tone="lavender" className="tabular-nums">
@@ -265,7 +280,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <main id="contenu" className="flex-1 px-4 pb-28 pt-5 lg:px-8 lg:pb-10">
           <NotificationNotice />
-          {children}
+          <div key={location.pathname} className="page-enter">
+            {children}
+          </div>
         </main>
 
         <nav

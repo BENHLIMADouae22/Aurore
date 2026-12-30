@@ -5,7 +5,7 @@
    notifications sont déclenchées par l'application ; elles fonctionnent tant
    qu'un onglet Aurore est ouvert (même en arrière-plan). */
 
-const VERSION = 'aurore-v1';
+const VERSION = 'aurore-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

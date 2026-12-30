@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { applySnooze, buildSchedule, type EventKind, type TimelineEntry } from '@/lib/schedule';
-import { advanceTimer, pauseTimer, remainingMs } from '@/lib/focus';
-import { deliver } from '@/lib/notifications';
+import { advanceTimer, finishedAt, pauseTimer, remainingMs, startTimer } from '@/lib/focus';
+import { MOOD_BY_KIND, pickLine } from '@/lib/companion';
+import { totalWater } from '@/lib/hydration';
+import { suggestMovement } from '@/data/movements';
+import { deliver, type NotifyPayload } from '@/lib/notifications';
 import { minutesOfDay, parseTime } from '@/lib/time';
 import type { NotificationKind } from '@/types';
 import { useApp } from './AppStore';
@@ -28,22 +31,59 @@ export function useTimeline(): TimelineEntry[] {
   }, [settings, day.events]);
 }
 
+/** Au-delà de ce retard, un rappel n'est plus annoncé : il reste visible « en retard ». */
+const MAX_DELAY_MINUTES = 3;
+/** Une session presque finie n'est pas coupée par le déjeuner ou la fin de journée. */
+const GRACE_MS = 2 * 60_000;
+
+interface Reminder extends NotifyPayload {
+  offerStart?: boolean;
+  /** Phrase du compagnon ; une réplique du type concerné par défaut. */
+  line?: string;
+}
+
 /**
- * Moteur d'alarmes. Il déclenche les notifications à l'heure, suspend la
- * concentration pendant le déjeuner, clôt la journée à l'heure prévue et relaie
- * les actions cliquées dans les notifications système.
+ * Moteur d'alarmes. Il déclenche les rappels à l'heure, suspend la
+ * concentration au début du déjeuner et de la soirée, enchaîne sessions et
+ * pauses, et relaie les actions cliquées dans les notifications système.
  */
 export function useScheduler(): void {
   const app = useApp();
-  const { ready, settings, day, timer, setTimer, logFocusSession, pushAlert } = app;
+  const { ready, settings, day, timer } = app;
   const now = useNow(1000);
   const timeline = useTimeline();
 
   const firedRef = useRef<Set<string>>(new Set());
   const primedRef = useRef(false);
+  const previousMinuteRef = useRef<number | null>(null);
   const lunchPausedRef = useRef(false);
   const stateRef = useRef(app);
   stateRef.current = app;
+
+  /** Notification système, puis compagnon — ou bannière si le compagnon est désactivé. */
+  const announce = (reminder: Reminder) => {
+    if (!settings.notifications[reminder.kind]) return;
+    if (settings.companionEnabled) {
+      app.say({
+        kind: reminder.kind,
+        mood: MOOD_BY_KIND[reminder.kind],
+        title: reminder.title,
+        text: reminder.line ?? pickLine(reminder.kind, now.getMinutes() + now.getDate()),
+        eventId: reminder.actionable ? reminder.eventId : undefined,
+        offerStart: reminder.offerStart,
+      });
+    }
+    void deliver(reminder, settings).then((shown) => {
+      if (shown || settings.companionEnabled) return;
+      app.pushAlert({
+        id: `alert-${reminder.eventId ?? reminder.kind}`,
+        title: reminder.title,
+        body: reminder.body,
+        eventId: reminder.eventId,
+        actionable: reminder.actionable ?? false,
+      });
+    });
+  };
 
   // Au premier rendu, on marque les évènements déjà passés comme traités :
   // ouvrir l'application à 14 h ne doit pas déclencher toutes les alarmes du matin.
@@ -56,114 +96,122 @@ export function useScheduler(): void {
     primedRef.current = true;
   }, [ready, timeline, day.date]);
 
+  // Rappels du planning. L'heure retenue fait partie de la clé : un report crée une nouvelle échéance.
   useEffect(() => {
-    if (!ready || !primedRef.current) return;
+    if (!ready || !settings.onboarded || !primedRef.current) return;
     const minute = minutesOfDay(now);
+    const due: TimelineEntry[] = [];
 
     for (const entry of timeline) {
       const key = `${day.date}:${entry.id}:${entry.effectiveStart}`;
-      if (firedRef.current.has(key)) continue;
-      if (entry.effectiveStart > minute) continue;
-      if (minute - entry.effectiveStart > 3) {
-        firedRef.current.add(key);
-        continue;
-      }
+      if (entry.effectiveStart > minute || firedRef.current.has(key)) continue;
+      firedRef.current.add(key);
+      if (minute - entry.effectiveStart > MAX_DELAY_MINUTES) continue;
 
       const status = day.events[entry.id]?.status;
-      if (status === 'done' || status === 'skipped') {
-        firedRef.current.add(key);
-        continue;
-      }
+      if (status === 'done' || status === 'skipped') continue;
+      // Rappels devenus inutiles : objectif d'eau atteint, minuteur déjà lancé.
+      if (entry.kind === 'water' && totalWater(day.water) >= settings.waterGoalMl) continue;
+      if (entry.kind === 'focus' && timer.status === 'running' && timer.mode === 'focus') continue;
+      if (entry.kind === 'break' && timer.status === 'running' && timer.mode !== 'focus') continue;
+      due.push(entry);
+    }
 
+    const movement = due.find((entry) => entry.kind === 'movement');
+    const pause = due.find((entry) => entry.kind === 'break');
+    const suggestion = suggestMovement(day.movements.length).name;
+
+    for (const entry of due) {
       const kind = KIND_TO_NOTIFICATION[entry.kind];
-      if (!kind) {
-        firedRef.current.add(key);
-        continue;
-      }
+      if (!kind) continue;
+      // Pause et micro-pause active tombent ensemble : une seule annonce, avec les boutons du mouvement.
+      const merged = movement && pause && settings.notifications.break && settings.notifications.movement;
+      if (merged && entry === movement) continue;
+      const target = merged && entry === pause ? movement : entry;
+      const line = pickLine(kind, now.getMinutes() + now.getDate());
 
-      firedRef.current.add(key);
-      void deliver(
-        { kind, title: entry.title, body: entry.detail, eventId: entry.id, actionable: entry.actionable },
-        settings,
-      ).then((shown) => {
-        if (!shown) {
-          pushAlert({ id: `alert-${entry.id}`, title: entry.title, body: entry.detail, eventId: entry.id, actionable: entry.actionable });
-        }
+      announce({
+        kind,
+        title: entry.title,
+        body: target.detail,
+        eventId: target.id,
+        actionable: target.actionable && target.kind !== 'focus',
+        offerStart: entry.kind === 'focus',
+        line: target.kind === 'movement' ? `${line} Je propose : ${suggestion.toLowerCase()}.` : line,
       });
     }
-  }, [ready, now, timeline, day.date, day.events, settings, pushAlert]);
+    // `announce` est recréé à chaque rendu et ne lit que des valeurs déjà suivies ici.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, now, timeline, day, settings, timer]);
 
-  // Suspension automatique pendant le déjeuner, reprise ensuite.
+  // Minuteur : fin de session, puis suspension au passage du déjeuner et de la fin de journée.
   useEffect(() => {
     if (!ready) return;
     const minute = minutesOfDay(now);
+    const previous = previousMinuteRef.current;
+    previousMinuteRef.current = minute;
+
     const lunchStart = parseTime(settings.lunchStart);
     const lunchEnd = parseTime(settings.lunchEnd);
-    const inLunch = minute >= lunchStart && minute < lunchEnd;
-
-    if (inLunch && timer.status === 'running' && timer.mode === 'focus' && !lunchPausedRef.current) {
-      lunchPausedRef.current = true;
-      setTimer(pauseTimer(timer, Date.now()));
-      pushAlert({
-        id: 'alert-lunch-pause',
-        title: 'Pause déjeuner',
-        body: `La session est mise en pause. Reprise prévue à ${settings.lunchEnd}.`,
-        actionable: false,
-      });
-    }
-
-    if (!inLunch && lunchPausedRef.current) {
-      lunchPausedRef.current = false;
-      if (minute >= lunchEnd && minute < lunchEnd + 5) {
-        pushAlert({
-          id: 'alert-lunch-resume',
-          title: 'Reprise du planning',
-          body: 'Vous pouvez relancer votre session de concentration.',
-          actionable: false,
-        });
-      }
-    }
-  }, [ready, now, settings.lunchStart, settings.lunchEnd, timer, setTimer, pushAlert]);
-
-  // Fin automatique de la journée : le minuteur s'arrête.
-  useEffect(() => {
-    if (!ready) return;
-    const minute = minutesOfDay(now);
     const dayEnd = parseTime(settings.dayEnd);
-    if (minute >= dayEnd && timer.status === 'running') {
-      setTimer(pauseTimer(timer, Date.now()));
-    }
-  }, [ready, now, settings.dayEnd, timer, setTimer]);
+    // On réagit au franchissement de l'heure, pas à l'état : relancer le minuteur ensuite reste possible.
+    const crossed = (target: number) => previous !== null && previous < target && minute >= target;
 
-  // Fin d'une session : notification, journalisation, passage au mode suivant.
-  useEffect(() => {
-    if (!ready || timer.status !== 'running') return;
-    if (remainingMs(timer, now.getTime()) > 0) return;
+    const nowMs = now.getTime();
+    const over = timer.status === 'finished' || (timer.status === 'running' && remainingMs(timer, nowMs) <= 0);
 
-    const wasFocus = timer.mode === 'focus';
-    if (wasFocus) logFocusSession(Math.round(timer.durationMs / 60_000), timer.taskId);
+    if (over) {
+      const wasFocus = timer.mode === 'focus';
+      const endedAt = finishedAt(timer, nowMs);
+      const late = nowMs - endedAt > MAX_DELAY_MINUTES * 60_000;
+      if (wasFocus) app.logFocusSession(Math.round(timer.durationMs / 60_000), timer.taskId, endedAt);
 
-    void deliver(
-      {
-        kind: wasFocus ? 'focusEnd' : 'break',
+      const next = advanceTimer(timer, settings, nowMs);
+      const nearStop = [lunchStart, dayEnd].some((target) => Math.abs(minute - target) < MAX_DELAY_MINUTES);
+      const chain = !late && !nearStop && (wasFocus ? settings.autoStartBreaks : settings.autoStartFocus);
+      app.setTimer(chain ? startTimer(next, nowMs) : next);
+
+      announce({
+        kind: wasFocus ? 'focusEnd' : 'focusStart',
         title: wasFocus ? 'Session terminée' : 'Fin de la pause',
         body: wasFocus ? 'Levez-vous, étirez-vous et buvez un peu d’eau.' : 'On repart pour une session de concentration.',
         actionable: false,
-      },
-      settings,
-    ).then((shown) => {
-      if (!shown) {
-        pushAlert({
-          id: 'alert-timer',
-          title: wasFocus ? 'Session terminée' : 'Fin de la pause',
-          body: wasFocus ? 'Levez-vous, étirez-vous et buvez un peu d’eau.' : 'On repart pour une session de concentration.',
+        offerStart: !chain && !late,
+        line: late && wasFocus ? 'Votre session s’est terminée pendant votre absence. Elle est bien enregistrée.' : undefined,
+      });
+      return;
+    }
+
+    if ((crossed(lunchStart) || crossed(dayEnd)) && timer.status === 'running' && remainingMs(timer, nowMs) > GRACE_MS) {
+      const atLunch = crossed(lunchStart) && minute < lunchEnd;
+      lunchPausedRef.current = atLunch;
+      app.setTimer(pauseTimer(timer, nowMs));
+      app.pushAlert({
+        id: 'alert-auto-pause',
+        title: atLunch ? 'Pause déjeuner' : 'Fin de journée',
+        body: atLunch
+          ? `La session est mise en pause. Reprise prévue à ${settings.lunchEnd}.`
+          : 'Le minuteur est mis en pause. Vous pouvez le relancer si vous continuez.',
+        actionable: false,
+      });
+      return;
+    }
+
+    if (crossed(lunchEnd) && lunchPausedRef.current) {
+      lunchPausedRef.current = false;
+      if (timer.status === 'paused') {
+        announce({
+          kind: 'focusStart',
+          title: 'Reprise du planning',
+          body: 'Votre session vous attend là où vous l’aviez laissée.',
           actionable: false,
+          offerStart: true,
         });
       }
-    });
-
-    setTimer(advanceTimer(timer, settings, Date.now()));
-  }, [ready, now, timer, settings, setTimer, logFocusSession, pushAlert]);
+    }
+    // Même remarque que ci-dessus : les fonctions du store sont stables dans leurs effets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, now, timer, settings]);
 
   // Actions choisies directement dans une notification système.
   useEffect(() => {
@@ -171,22 +219,14 @@ export function useScheduler(): void {
     const handler = (event: MessageEvent) => {
       const data = event.data as { type?: string; action?: string; eventId?: string } | undefined;
       if (!data || data.type !== 'NOTIFICATION_ACTION' || !data.eventId) return;
-      if (data.action === 'done') stateRef.current.setEventStatus(data.eventId, 'done');
-      if (data.action === 'snooze') stateRef.current.setEventStatus(data.eventId, 'snoozed', 5);
-      if (data.action === 'skip') stateRef.current.setEventStatus(data.eventId, 'skipped');
+      const { setEventStatus, companionQueue, dismissCompanion } = stateRef.current;
+      if (data.action === 'done') setEventStatus(data.eventId, 'done');
+      else if (data.action === 'snooze') setEventStatus(data.eventId, 'snoozed');
+      else if (data.action === 'skip') setEventStatus(data.eventId, 'skipped');
+      else return;
+      companionQueue.filter((item) => item.eventId === data.eventId).forEach((item) => dismissCompanion(item.id));
     };
     navigator.serviceWorker.addEventListener('message', handler);
     return () => navigator.serviceWorker.removeEventListener('message', handler);
   }, []);
-
-  // Un report replace l'évènement dans la file d'attente.
-  useEffect(() => {
-    for (const [id, entry] of Object.entries(day.events)) {
-      if (entry.status !== 'snoozed') continue;
-      const timelineEntry = timeline.find((item) => item.id === id);
-      if (!timelineEntry) continue;
-      firedRef.current.delete(`${day.date}:${id}:${timelineEntry.effectiveStart}`);
-    }
-  }, [day.events, day.date, timeline]);
-
 }

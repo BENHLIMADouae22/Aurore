@@ -1,37 +1,61 @@
 import { Link } from 'react-router-dom';
-import { Activity, Check, Droplets, Pause, Play, Plus, SkipForward, Undo2 } from 'lucide-react';
-import { Button, Card, Chip, ProgressBar, ProgressRing, SectionTitle } from '@/components/ui';
+import { Activity, Check, Droplets, Pause, PictureInPicture2, Play, Plus, SkipForward, Undo2 } from 'lucide-react';
+import { Button, Card, Chip, EmptyState, ProgressBar, ProgressRing, SectionTitle } from '@/components/ui';
+import { TiltCard } from '@/components/ui/TiltCard';
+import { Companion3D } from '@/components/companion/Companion3D';
+import { useCurrentMood } from '@/components/companion/useCurrentMood';
+import { closeFloatingWindow, floatingWindowSupported, openFloatingWindow, useFloatingWindow } from '@/components/companion/floatingWindow';
 import { FocusTimer } from '@/components/dashboard/FocusTimer';
 import { Timeline } from '@/components/dashboard/Timeline';
 import { QUICK_WATER_AMOUNTS } from '@/config/defaults';
-import { getCurrentBlock, getDayProgress, getNextEvent } from '@/lib/schedule';
+import { effectiveEnd, getCurrentBlock, getDayProgress, getDueActions, getNextEvent } from '@/lib/schedule';
 import { summarizeHydration } from '@/lib/hydration';
 import { getFastingStatus } from '@/lib/fasting';
 import { formatMl } from '@/lib/format';
-import { formatCountdown, formatDuration, formatTime, minutesOfDay } from '@/lib/time';
-import { pauseTimer, startTimer, addMinutes } from '@/lib/focus';
+import { formatCountdown, formatClock, formatDuration, formatTime, minutesOfDay, parseTime } from '@/lib/time';
+import { addMinutes, pauseTimer, remainingMs, startTimer, timerLabel } from '@/lib/focus';
 import { unlockAudio } from '@/lib/sound';
 import { useApp } from '@/state/AppStore';
 import { useNow } from '@/state/useNow';
 import { useTimeline } from '@/state/useScheduler';
 
 export function Dashboard() {
-  const { settings, day, timer, setTimer, addWater, setEventStatus, logMovement } = useApp();
+  const { settings, day, timer, setTimer, addWater, setEventStatus } = useApp();
   const now = useNow(1000);
   const timeline = useTimeline();
   const minute = minutesOfDay(now);
 
   const currentBlock = getCurrentBlock(timeline, minute);
-  const nextEntry = getNextEvent(timeline, minute);
+  const nextEntry = getNextEvent(timeline, minute, day.events);
   const progress = getDayProgress(settings, minute);
   const hydration = summarizeHydration(settings, day.water);
   const fasting = getFastingStatus(settings, now, day);
 
-  const pendingActionable = timeline.find(
-    (entry) => entry.actionable && (day.events[entry.id]?.status ?? 'pending') === 'pending' && entry.effectiveStart <= minute,
-  );
+  const mood = useCurrentMood(now);
+  const floating = useFloatingWindow();
 
-  const upcoming = timeline.filter((entry) => entry.effectiveStart >= minute - 30);
+  // La plus récente d'abord : à 14 h, on ne demande pas de valider la session de 9 h.
+  const dueActions = getDueActions(timeline, minute, day.events);
+  const pendingActionable = dueActions[0];
+  const upcoming = timeline.filter((entry) => effectiveEnd(entry) >= minute - 30);
+
+  // Le minuteur lancé prime sur le planning : c'est lui qui dit ce que l'on fait vraiment.
+  const timerRunning = timer.status === 'running';
+  const beforeDay = minute < parseTime(settings.dayStart);
+  const afterDay = minute >= parseTime(settings.dayEnd);
+  const current = timerRunning
+    ? {
+        title: `${timerLabel(timer.mode)} en cours`,
+        detail: timer.mode === 'focus' ? 'Restez sur une seule chose, je surveille le temps.' : 'Levez-vous, respirez, regardez au loin.',
+        chip: `reste ${formatClock(remainingMs(timer, now.getTime()))}`,
+      }
+    : currentBlock
+      ? { title: currentBlock.title, detail: currentBlock.detail, chip: `jusqu’à ${formatTime(currentBlock.end)}` }
+      : beforeDay
+        ? { title: 'La journée commence bientôt', detail: `Premier rendez-vous à ${settings.dayStart}.`, chip: null }
+        : afterDay
+          ? { title: 'Journée terminée', detail: 'Le planning est fini. Le minuteur reste disponible si vous continuez.', chip: null }
+          : { title: 'Temps libre', detail: 'Aucune session programmée à cet instant. Profitez-en pour respirer.', chip: null };
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -39,18 +63,27 @@ export function Dashboard() {
         <Card className="lg:col-span-2">
           <SectionTitle
             eyebrow="En ce moment"
-            title={currentBlock ? currentBlock.title : minute < progress.total ? 'Temps libre' : 'Hors journée de travail'}
-            action={
-              currentBlock ? (
-                <Chip tone="lavender">
-                  jusqu’à {formatTime(currentBlock.end)}
-                </Chip>
-              ) : null
-            }
+            title={current.title}
+            action={current.chip ? <Chip tone="lavender" className="tabular-nums">{current.chip}</Chip> : null}
           />
-          <p className="text-sm text-plum-500 dark:text-blush-200/80">
-            {currentBlock?.detail ?? 'Aucune session programmée à cet instant. Profitez-en pour respirer.'}
-          </p>
+          <div className="flex items-center gap-4">
+            <div className="shrink-0 rounded-xl2 bg-aurore dark:bg-aurore-dark">
+              <Companion3D mood={mood} className="h-44 w-36 sm:w-44" />
+            </div>
+            <div>
+              <p className="text-sm text-plum-500 dark:text-blush-200/80">{current.detail}</p>
+              {floatingWindowSupported() ? (
+                <Button
+                  size="sm"
+                  className="mt-3"
+                  icon={<PictureInPicture2 size={14} aria-hidden="true" />}
+                  onClick={() => (floating ? closeFloatingWindow() : void openFloatingWindow())}
+                >
+                  {floating ? 'Fermer la fenêtre flottante' : 'Garder le compagnon à l’écran'}
+                </Button>
+              ) : null}
+            </div>
+          </div>
 
           <div className="mt-5 rounded-xl2 bg-gradient-to-br from-blush-50 to-lavender-50 p-4 dark:from-white/5 dark:to-white/[0.02]">
             <p className="eyebrow">Prochaine action</p>
@@ -62,7 +95,7 @@ export function Dashboard() {
                 </p>
               </div>
             ) : (
-              <p className="mt-1 font-display text-xl text-plum-700 dark:text-cream-50">Plus rien de prévu aujourd’hui</p>
+              <p className="mt-1 font-display text-xl text-plum-700 dark:text-cream-50">Plus rien de prévu aujourd’hui · reprise à {settings.dayStart}</p>
             )}
           </div>
 
@@ -85,10 +118,7 @@ export function Dashboard() {
               icon={<Check size={16} aria-hidden="true" />}
               disabled={!pendingActionable}
               onClick={() => {
-                if (!pendingActionable) return;
-                setEventStatus(pendingActionable.id, 'done');
-                if (pendingActionable.kind === 'water') addWater(pendingActionable.volumeMl ?? settings.glassSizeMl, pendingActionable.id);
-                if (pendingActionable.kind === 'movement') logMovement('walk', settings.movementDurationMinutes * 60);
+                if (pendingActionable) setEventStatus(pendingActionable.id, 'done');
               }}
             >
               Terminé
@@ -96,7 +126,7 @@ export function Dashboard() {
             <Button
               icon={<Undo2 size={16} aria-hidden="true" />}
               disabled={!pendingActionable}
-              onClick={() => pendingActionable && setEventStatus(pendingActionable.id, 'snoozed', 5)}
+              onClick={() => pendingActionable && setEventStatus(pendingActionable.id, 'snoozed')}
             >
               Reporter
             </Button>
@@ -130,7 +160,9 @@ export function Dashboard() {
 
           <p className="mt-3 text-xs text-plum-400 dark:text-blush-200/70">
             {pendingActionable
-              ? `Ces boutons agissent sur : ${pendingActionable.title}.`
+              ? `Ces boutons agissent sur : ${pendingActionable.title} (${formatTime(pendingActionable.effectiveStart)})${
+                  dueActions.length > 1 ? `, puis ${dueActions.length - 1} en attente` : ''
+                }.`
               : 'Aucune action en attente pour l’instant.'}
           </p>
 
@@ -150,7 +182,7 @@ export function Dashboard() {
       </Card>
 
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="flex flex-col items-center text-center">
+        <TiltCard className="flex flex-col items-center text-center">
           <SectionTitle eyebrow="Hydratation" title={formatMl(hydration.consumedMl)} />
           <ProgressRing
             ratio={hydration.ratio}
@@ -165,14 +197,14 @@ export function Dashboard() {
             }
           />
           <p className="mt-3 text-sm text-plum-500 dark:text-blush-200/80">
-            {hydration.reached ? 'Objectif atteint, bravo' : `Reste ${formatMl(hydration.remainingMl)} avant ${settings.dayEnd}`}
+            {hydration.reached ? 'Objectif atteint, bravo' : `Reste ${formatMl(hydration.remainingMl)} ${afterDay ? 'pour atteindre l’objectif' : `avant ${settings.dayEnd}`}`}
           </p>
           <Link to="/hydratation" className="mt-2 text-sm text-plum-500 underline dark:text-blush-200">
             Détail des prises
           </Link>
-        </Card>
+        </TiltCard>
 
-        <Card className="flex flex-col items-center text-center">
+        <TiltCard className="flex flex-col items-center text-center">
           <SectionTitle eyebrow="Jeûne intermittent" title={fasting.phase === 'fasting' ? 'Jeûne en cours' : 'Fenêtre ouverte'} />
           <ProgressRing
             ratio={fasting.ratio}
@@ -194,9 +226,9 @@ export function Dashboard() {
           <Link to="/jeune" className="mt-2 text-sm text-plum-500 underline dark:text-blush-200">
             Repas du jour
           </Link>
-        </Card>
+        </TiltCard>
 
-        <Card className="flex flex-col items-center text-center">
+        <TiltCard className="flex flex-col items-center text-center">
           <SectionTitle eyebrow="Mouvements" title={`${day.movements.length} aujourd’hui`} />
           <div className="grid h-[140px] w-[140px] place-items-center rounded-full bg-gradient-to-br from-lavender-100 to-blush-100 dark:from-white/5 dark:to-white/[0.02]">
             <Activity size={44} aria-hidden="true" className="text-lavender-500 dark:text-blush-200" />
@@ -207,7 +239,7 @@ export function Dashboard() {
           <Link to="/mouvements" className="mt-2 text-sm text-plum-500 underline dark:text-blush-200">
             Choisir un mouvement
           </Link>
-        </Card>
+        </TiltCard>
       </div>
 
       <Card>
@@ -220,7 +252,16 @@ export function Dashboard() {
             </Link>
           }
         />
-        <Timeline entries={upcoming} events={day.events} nowMinute={minute} onStatus={setEventStatus} limit={8} />
+        {upcoming.length > 0 ? (
+          <Timeline entries={upcoming} events={day.events} nowMinute={minute} onStatus={setEventStatus} limit={8} />
+        ) : (
+          <EmptyState
+            title="Le fil du jour est terminé"
+            description={`${day.focusLog.length} session${day.focusLog.length > 1 ? 's' : ''}, ${day.movements.length} mouvement${
+              day.movements.length > 1 ? 's' : ''
+            } et ${formatMl(hydration.consumedMl)} d’eau aujourd’hui.`}
+          />
+        )}
       </Card>
     </div>
   );

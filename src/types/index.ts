@@ -44,6 +44,10 @@ export interface Settings {
   shortBreakMinutes: number;
   longBreakMinutes: number;
   sessionsBeforeLongBreak: number;
+  /** La pause démarre seule à la fin d'une session. */
+  autoStartBreaks: boolean;
+  /** La session suivante démarre seule à la fin d'une pause. */
+  autoStartFocus: boolean;
 
   waterGoalMl: number;
   glassSizeMl: number;
@@ -60,6 +64,11 @@ export interface Settings {
   soundEnabled: boolean;
   volume: number;
   vibration: boolean;
+
+  /** Personnage 3D qui annonce les rappels en bas de l'écran. */
+  companionEnabled: boolean;
+  /** Le personnage lit ses messages à voix haute. */
+  companionVoice: boolean;
 
   theme: ThemeMode;
   reduceMotion: boolean;
@@ -87,6 +96,8 @@ export interface MovementEntry {
   movementId: string;
   at: number;
   durationSeconds: number;
+  /** Rappel du planning validé par ce mouvement. */
+  eventId?: string;
 }
 
 export interface FocusLogEntry {
@@ -95,6 +106,10 @@ export interface FocusLogEntry {
   endedAt: number;
   minutes: number;
   taskId: string | null;
+  /** Bloc du planning couvert par la session. */
+  eventId?: string;
+  /** Bloc coché à la main, sans minuteur. */
+  manual?: boolean;
 }
 
 export type MealSlot = 'lunch' | 'snack' | 'dinner';

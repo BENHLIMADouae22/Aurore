@@ -4,14 +4,22 @@ import {
   useEffect,
   useMemo,
   useReducer,
-  useRef,
   type ReactNode,
 } from 'react';
 import { DEFAULT_SETTINGS } from '@/config/defaults';
 import { buildDemoDays, buildDemoTasks, buildTodayMeals } from '@/data/demo';
 import { createId } from '@/lib/id';
-import { createTimer, restoreTimer } from '@/lib/focus';
-import { dateKey } from '@/lib/time';
+import { createTimer, restoreTimer, syncIdleTimer } from '@/lib/focus';
+import { enqueueMessage, type CompanionMessage } from '@/lib/companion';
+import {
+  addFocusEntry,
+  addMovementEntry,
+  addWaterEntry,
+  applyEventStatus,
+  carryOverFast,
+  removeWaterEntry,
+} from '@/lib/dayActions';
+import { dateKey, shiftDateKey } from '@/lib/time';
 import {
   clearAll,
   createEmptyDay,
@@ -31,7 +39,6 @@ import {
 import type {
   DateKey,
   DayRecord,
-  EventState,
   EventStatus,
   Meal,
   Settings,
@@ -56,19 +63,22 @@ interface AppState {
   timer: TimerState;
   history: DayRecord[];
   alerts: Alert[];
+  companionQueue: CompanionMessage[];
 }
 
 type Action =
   | { type: 'hydrate'; settings: Settings; day: DayRecord; tasks: Task[]; timer: TimerState; history: DayRecord[] }
   | { type: 'settings/patch'; patch: Partial<Settings> }
   | { type: 'day/set'; day: DayRecord }
-  | { type: 'day/patch'; patch: Partial<DayRecord> }
-  | { type: 'event/status'; eventId: string; status: EventStatus; snoozeMinutes?: number }
+  | { type: 'day/update'; update: (day: DayRecord, settings: Settings) => DayRecord }
   | { type: 'tasks/set'; tasks: Task[] }
   | { type: 'timer/set'; timer: TimerState }
   | { type: 'history/set'; history: DayRecord[] }
   | { type: 'alert/push'; alert: Alert }
-  | { type: 'alert/dismiss'; id: string };
+  | { type: 'alert/dismiss'; id: string }
+  | { type: 'companion/say'; message: CompanionMessage }
+  | { type: 'companion/dismiss'; id: string }
+  | { type: 'companion/clear' };
 
 const initialState: AppState = {
   ready: false,
@@ -78,6 +88,7 @@ const initialState: AppState = {
   timer: createTimer(DEFAULT_SETTINGS, 'focus'),
   history: [],
   alerts: [],
+  companionQueue: [],
 };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -92,21 +103,17 @@ function reducer(state: AppState, action: Action): AppState {
         timer: action.timer,
         history: action.history,
       };
-    case 'settings/patch':
-      return { ...state, settings: { ...state.settings, ...action.patch } };
+    case 'settings/patch': {
+      const settings = { ...state.settings, ...action.patch };
+      const durationChanged = (['focusMinutes', 'shortBreakMinutes', 'longBreakMinutes'] as const).some(
+        (key) => settings[key] !== state.settings[key],
+      );
+      return { ...state, settings, timer: durationChanged ? syncIdleTimer(state.timer, settings) : state.timer };
+    }
     case 'day/set':
       return { ...state, day: action.day };
-    case 'day/patch':
-      return { ...state, day: { ...state.day, ...action.patch } };
-    case 'event/status': {
-      const previous: EventState | undefined = state.day.events[action.eventId];
-      const next: EventState = {
-        status: action.status,
-        snoozeMinutes: (previous?.snoozeMinutes ?? 0) + (action.snoozeMinutes ?? 0),
-        updatedAt: Date.now(),
-      };
-      return { ...state, day: { ...state.day, events: { ...state.day.events, [action.eventId]: next } } };
-    }
+    case 'day/update':
+      return { ...state, day: action.update(state.day, state.settings) };
     case 'tasks/set':
       return { ...state, tasks: action.tasks };
     case 'timer/set':
@@ -117,6 +124,12 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, alerts: [...state.alerts.filter((a) => a.id !== action.alert.id), action.alert].slice(-4) };
     case 'alert/dismiss':
       return { ...state, alerts: state.alerts.filter((alert) => alert.id !== action.id) };
+    case 'companion/say':
+      return { ...state, companionQueue: enqueueMessage(state.companionQueue, action.message) };
+    case 'companion/dismiss':
+      return { ...state, companionQueue: state.companionQueue.filter((message) => message.id !== action.id) };
+    case 'companion/clear':
+      return { ...state, companionQueue: [] };
     default:
       return state;
   }
@@ -124,11 +137,12 @@ function reducer(state: AppState, action: Action): AppState {
 
 export interface AppApi extends AppState {
   updateSettings: (patch: Partial<Settings>) => void;
-  addWater: (ml: number, slotId?: string) => void;
+  addWater: (ml: number) => void;
   removeWater: (id: string) => void;
+  /** « Terminé » alimente aussi le suivi (eau, mouvement, concentration) ; « pending » annule. */
   setEventStatus: (eventId: string, status: EventStatus, snoozeMinutes?: number) => void;
   logMovement: (movementId: string, durationSeconds: number) => void;
-  logFocusSession: (minutes: number, taskId: string | null) => void;
+  logFocusSession: (minutes: number, taskId: string | null, endedAt?: number) => void;
   addTask: (title: string, priority: Task['priority'], plannedSessions: number) => void;
   updateTask: (task: Task) => void;
   removeTask: (id: string) => void;
@@ -141,6 +155,9 @@ export interface AppApi extends AppState {
   setNotes: (notes: string) => void;
   pushAlert: (alert: Omit<Alert, 'id' | 'createdAt'> & { id?: string }) => void;
   dismissAlert: (id: string) => void;
+  say: (message: Omit<CompanionMessage, 'id'>) => void;
+  dismissCompanion: (id: string) => void;
+  clearCompanion: () => void;
   refreshHistory: () => Promise<void>;
   rolloverDay: () => Promise<void>;
   resetEverything: () => Promise<void>;
@@ -150,9 +167,15 @@ const AppContext = createContext<AppApi | null>(null);
 
 const DEMO_FLAG = 'demoSeeded';
 
+/** Journée prête à l'emploi : repas du jour préparés, jeûne de la veille poursuivi. */
+async function openDay(date: DateKey, settings: Settings): Promise<DayRecord> {
+  const [stored, previous] = await Promise.all([loadDay(date), loadDay(shiftDateKey(date, -1))]);
+  const day = carryOverFast(stored, previous);
+  return day.meals.length === 0 ? { ...day, meals: buildTodayMeals(settings) } : day;
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const readyRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -169,18 +192,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await saveFlag(DEMO_FLAG, true);
       }
 
-      const [storedDay, tasks, storedTimer, history] = await Promise.all([
-        loadDay(today),
+      const [day, tasks, storedTimer, history] = await Promise.all([
+        openDay(today, settings),
         loadTasks(),
         loadTimer(),
         loadAllDays(),
       ]);
 
-      const day = storedDay.meals.length === 0 ? { ...storedDay, meals: buildTodayMeals(settings) } : storedDay;
       const timer = restoreTimer(storedTimer, settings, Date.now());
 
       if (cancelled) return;
-      readyRef.current = true;
       dispatch({ type: 'hydrate', settings, day, tasks, timer, history });
     }
 
@@ -206,31 +227,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [state.ready, state.timer]);
 
   const api = useMemo<AppApi>(() => {
-    const patchDay = (patch: Partial<DayRecord>) => dispatch({ type: 'day/patch', patch });
+    const updateDay = (update: (day: DayRecord, settings: Settings) => DayRecord) => dispatch({ type: 'day/update', update });
+    const patchDay = (patch: Partial<DayRecord>) => updateDay((day) => ({ ...day, ...patch }));
 
     return {
       ...state,
       updateSettings: (patch) => dispatch({ type: 'settings/patch', patch }),
-      addWater: (ml, slotId) =>
-        dispatch({
-          type: 'day/patch',
-          patch: { water: [...state.day.water, { id: createId('water'), ml, at: Date.now(), slotId }] },
-        }),
-      removeWater: (id) => patchDay({ water: state.day.water.filter((entry) => entry.id !== id) }),
+      addWater: (ml) => updateDay((day, settings) => addWaterEntry(day, settings, ml, Date.now())),
+      removeWater: (id) => updateDay((day) => removeWaterEntry(day, id, Date.now())),
       setEventStatus: (eventId, status, snoozeMinutes) =>
-        dispatch({ type: 'event/status', eventId, status, snoozeMinutes }),
+        updateDay((day, settings) => applyEventStatus(day, settings, eventId, status, Date.now(), snoozeMinutes)),
       logMovement: (movementId, durationSeconds) =>
-        patchDay({
-          movements: [...state.day.movements, { id: createId('move'), movementId, at: Date.now(), durationSeconds }],
-        }),
-      logFocusSession: (minutes, taskId) => {
-        const endedAt = Date.now();
-        patchDay({
-          focusLog: [
-            ...state.day.focusLog,
-            { id: createId('focus'), startedAt: endedAt - minutes * 60_000, endedAt, minutes, taskId },
-          ],
-        });
+        updateDay((day, settings) => addMovementEntry(day, settings, movementId, durationSeconds, Date.now())),
+      logFocusSession: (minutes, taskId, endedAt = Date.now()) => {
+        updateDay((day, settings) => addFocusEntry(day, settings, { minutes, taskId, endedAt }));
         if (taskId) {
           const task = state.tasks.find((item) => item.id === taskId);
           if (task) {
@@ -262,15 +272,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'tasks/set', tasks: state.tasks.filter((item) => item.id !== id) });
       },
       setTimer: (timer) => dispatch({ type: 'timer/set', timer }),
-      upsertMeal: (meal) => {
-        const exists = state.day.meals.some((item) => item.id === meal.id);
-        patchDay({
-          meals: exists ? state.day.meals.map((item) => (item.id === meal.id ? meal : item)) : [...state.day.meals, meal],
-        });
-      },
-      removeMeal: (id) => patchDay({ meals: state.day.meals.filter((meal) => meal.id !== id) }),
+      upsertMeal: (meal) =>
+        updateDay((day) => ({
+          ...day,
+          meals: day.meals.some((item) => item.id === meal.id)
+            ? day.meals.map((item) => (item.id === meal.id ? meal : item))
+            : [...day.meals, meal],
+        })),
+      removeMeal: (id) => updateDay((day) => ({ ...day, meals: day.meals.filter((meal) => meal.id !== id) })),
       startFast: () => patchDay({ fastStartedAt: Date.now(), fastEndedAt: null }),
-      endFast: () => patchDay({ fastEndedAt: Date.now(), fastStartedAt: null }),
+      endFast: () => patchDay({ fastEndedAt: Date.now() }),
       setWeight: (kg) => patchDay({ weightKg: kg }),
       setNotes: (notes) => patchDay({ notes }),
       pushAlert: (alert) =>
@@ -279,6 +290,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           alert: { ...alert, id: alert.id ?? createId('alert'), createdAt: Date.now() },
         }),
       dismissAlert: (id) => dispatch({ type: 'alert/dismiss', id }),
+      say: (message) => dispatch({ type: 'companion/say', message: { ...message, id: createId('say') } }),
+      dismissCompanion: (id) => dispatch({ type: 'companion/dismiss', id }),
+      clearCompanion: () => dispatch({ type: 'companion/clear' }),
       refreshHistory: async () => {
         const history = await loadAllDays();
         dispatch({ type: 'history/set', history });
@@ -286,8 +300,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       rolloverDay: async () => {
         const today = dateKey();
         if (today === state.day.date) return;
-        const stored = await loadDay(today);
-        const next = stored.meals.length === 0 ? { ...stored, meals: buildTodayMeals(state.settings) } : stored;
+        const next = await openDay(today, state.settings);
         dispatch({ type: 'day/set', day: next });
         dispatch({ type: 'timer/set', timer: createTimer(state.settings, 'focus') });
         const history = await loadAllDays();
@@ -299,6 +312,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const day = { ...createEmptyDay(dateKey()), meals: buildTodayMeals(settings) };
         await saveSettings(settings);
         await saveDay(day);
+        // Sans ce drapeau, les données de démonstration reviendraient au prochain lancement.
+        await saveFlag(DEMO_FLAG, true);
         dispatch({
           type: 'hydrate',
           settings,

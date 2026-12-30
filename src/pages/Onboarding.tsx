@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Bell, Check } from 'lucide-react';
-import { Button, Card, Field, Select, TextInput, Toggle, cx } from '@/components/ui';
-import { GLASS_SIZES } from '@/config/defaults';
+import { Button, Card, Field, Select, Toggle, cx } from '@/components/ui';
+import { NumberInput, TimeInput } from '@/components/ui/fields';
+import { GLASS_SIZES, LIMITS } from '@/config/defaults';
 import { getDayShape } from '@/lib/schedule';
 import { buildWaterSlots } from '@/lib/hydration';
 import { getFastingWindows } from '@/lib/fasting';
@@ -66,16 +67,16 @@ export function Onboarding() {
             <h1 className="font-display text-2xl text-plum-700 dark:text-cream-50">Vos horaires de travail</h1>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Début de journée">
-                {(id) => <TextInput id={id} type="time" value={settings.dayStart} onChange={(e) => updateSettings({ dayStart: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.dayStart} onValue={(value) => updateSettings({ dayStart: value })} />}
               </Field>
               <Field label="Fin de journée">
-                {(id) => <TextInput id={id} type="time" value={settings.dayEnd} onChange={(e) => updateSettings({ dayEnd: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.dayEnd} onValue={(value) => updateSettings({ dayEnd: value })} />}
               </Field>
               <Field label="Début du déjeuner">
-                {(id) => <TextInput id={id} type="time" value={settings.lunchStart} onChange={(e) => updateSettings({ lunchStart: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.lunchStart} onValue={(value) => updateSettings({ lunchStart: value })} />}
               </Field>
               <Field label="Fin du déjeuner">
-                {(id) => <TextInput id={id} type="time" value={settings.lunchEnd} onChange={(e) => updateSettings({ lunchEnd: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.lunchEnd} onValue={(value) => updateSettings({ lunchEnd: value })} />}
               </Field>
             </div>
             <p className="rounded-xl2 bg-lavender-50 px-4 py-3 text-sm text-plum-500 dark:bg-white/5 dark:text-blush-200/80">
@@ -91,7 +92,7 @@ export function Onboarding() {
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Objectif d’eau (ml)">
                 {(id) => (
-                  <TextInput id={id} type="number" min={500} max={4000} step={50} value={settings.waterGoalMl} onChange={(e) => updateSettings({ waterGoalMl: Number(e.target.value) })} />
+                  <NumberInput id={id} min={LIMITS.waterGoalMl[0]} max={LIMITS.waterGoalMl[1]} step={50} value={settings.waterGoalMl} onValue={(value) => updateSettings({ waterGoalMl: value })} />
                 )}
               </Field>
               <Field label="Contenance du verre">
@@ -107,12 +108,12 @@ export function Onboarding() {
               </Field>
               <Field label="Une micro-pause toutes les (min)">
                 {(id) => (
-                  <TextInput id={id} type="number" min={15} max={180} step={5} value={settings.movementIntervalMinutes} onChange={(e) => updateSettings({ movementIntervalMinutes: Number(e.target.value) })} />
+                  <NumberInput id={id} min={LIMITS.movementIntervalMinutes[0]} max={LIMITS.movementIntervalMinutes[1]} step={5} value={settings.movementIntervalMinutes} onValue={(value) => updateSettings({ movementIntervalMinutes: value })} />
                 )}
               </Field>
               <Field label="Durée d’un mouvement (min)">
                 {(id) => (
-                  <TextInput id={id} type="number" min={1} max={10} value={settings.movementDurationMinutes} onChange={(e) => updateSettings({ movementDurationMinutes: Number(e.target.value) })} />
+                  <NumberInput id={id} min={LIMITS.movementDurationMinutes[0]} max={LIMITS.movementDurationMinutes[1]} value={settings.movementDurationMinutes} onValue={(value) => updateSettings({ movementDurationMinutes: value })} />
                 )}
               </Field>
             </div>
@@ -127,10 +128,10 @@ export function Onboarding() {
             <h1 className="font-display text-2xl text-plum-700 dark:text-cream-50">Votre fenêtre alimentaire</h1>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Ouverture">
-                {(id) => <TextInput id={id} type="time" value={settings.eatingStart} onChange={(e) => updateSettings({ eatingStart: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.eatingStart} onValue={(value) => updateSettings({ eatingStart: value })} />}
               </Field>
               <Field label="Fermeture">
-                {(id) => <TextInput id={id} type="time" value={settings.eatingEnd} onChange={(e) => updateSettings({ eatingEnd: e.target.value })} />}
+                {(id) => <TimeInput id={id} value={settings.eatingEnd} onValue={(value) => updateSettings({ eatingEnd: value })} />}
               </Field>
             </div>
             <p className="rounded-xl2 bg-peach-50 px-4 py-3 text-sm text-plum-500 dark:bg-white/5 dark:text-blush-200/80">

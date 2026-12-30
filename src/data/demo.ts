@@ -1,6 +1,6 @@
 import type { DayRecord, Settings, Task } from '@/types';
 import { createEmptyDay } from '@/storage/repository';
-import { dateKey, parseTime, shiftDateKey, timestampAt, dateFromKey } from '@/lib/time';
+import { dateKey, formatTime, parseTime, shiftDateKey, timestampAt, dateFromKey } from '@/lib/time';
 import { buildWaterSlots } from '@/lib/hydration';
 import { MOVEMENTS } from './movements';
 
@@ -98,8 +98,8 @@ export function buildDemoTasks(now = Date.now()): Task[] {
 export function buildTodayMeals(settings: Settings): DayRecord['meals'] {
   const eatingStart = parseTime(settings.eatingStart);
   const eatingEnd = parseTime(settings.eatingEnd);
-  const format = (minutes: number) =>
-    `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  // `formatTime` ramène dans la journée une fenêtre qui se referme à minuit ou après.
+  const format = formatTime;
   return [
     { id: 'meal-today-lunch', slot: 'lunch', name: 'Déjeuner', time: format(eatingStart + 30), foods: [], portion: '', notes: '', eaten: false },
     { id: 'meal-today-snack', slot: 'snack', name: 'Collation', time: format(eatingStart + 270), foods: [], portion: '', notes: '', eaten: false },

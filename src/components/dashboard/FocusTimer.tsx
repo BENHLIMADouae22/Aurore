@@ -13,7 +13,7 @@ const RING_COLORS: Record<string, [string, string]> = {
 };
 
 export function FocusTimer({ showTaskPicker = true }: { showTaskPicker?: boolean }) {
-  const { timer, setTimer, settings, tasks } = useApp();
+  const { timer, setTimer, settings, tasks, day } = useApp();
   const now = useNow(500);
   const remaining = remainingMs(timer, now.getTime());
   const ratio = progressRatio(timer, now.getTime());
@@ -36,11 +36,11 @@ export function FocusTimer({ showTaskPicker = true }: { showTaskPicker?: boolean
         label={
           <>
             <span className="eyebrow">{timerLabel(timer.mode)}</span>
-            <span className="font-display text-4xl tabular-nums text-plum-700 dark:text-cream-50" aria-live="polite">
+            <span className="font-display text-4xl tabular-nums text-plum-700 dark:text-cream-50" role="timer">
               {formatClock(remaining)}
             </span>
             <span className="mt-1 text-xs text-plum-400 dark:text-blush-200/70">
-              {timer.completedSessions} session{timer.completedSessions > 1 ? 's' : ''} aujourd’hui
+              {day.focusLog.length} session{day.focusLog.length > 1 ? 's' : ''} aujourd’hui
             </span>
           </>
         }

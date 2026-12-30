@@ -1,11 +1,15 @@
 import { useState } from 'react';
 import { Bell, BellRing, Download, RotateCcw, Volume2 } from 'lucide-react';
-import { Button, Card, Chip, Field, SectionTitle, Select, TextInput, Toggle } from '@/components/ui';
-import { FOCUS_PROFILES, GLASS_SIZES } from '@/config/defaults';
+import { Button, Card, Chip, Field, SectionTitle, Select, Toggle } from '@/components/ui';
+import { NumberInput, TimeInput } from '@/components/ui/fields';
+import { FOCUS_PROFILES, GLASS_SIZES, LIMITS } from '@/config/defaults';
 import { AVAILABLE_LANGUAGES } from '@/i18n';
 import { notificationSupport, requestNotificationPermission, type PermissionState } from '@/lib/notifications';
 import { previewChime } from '@/lib/sound';
 import { exportAll } from '@/storage/repository';
+import { closeFloatingWindow, floatingWindowSupported, openFloatingWindow, useFloatingWindow } from '@/components/companion/floatingWindow';
+import { pickLine } from '@/lib/companion';
+import { parseTime } from '@/lib/time';
 import { useApp } from '@/state/AppStore';
 import type { NotificationKind, ThemeMode } from '@/types';
 
@@ -28,7 +32,10 @@ const THEMES: Array<{ id: ThemeMode; label: string }> = [
 ];
 
 export function SettingsPage() {
-  const { settings, updateSettings, resetEverything } = useApp();
+  const { settings, updateSettings, resetEverything, say } = useApp();
+  const floating = useFloatingWindow();
+  const badHours =
+    parseTime(settings.dayEnd) <= parseTime(settings.dayStart) || parseTime(settings.lunchEnd) < parseTime(settings.lunchStart);
   const [permission, setPermission] = useState<PermissionState>(() => notificationSupport());
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -54,18 +61,23 @@ export function SettingsPage() {
         <SectionTitle eyebrow="Paramètres" title="Horaires" />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Début de journée">
-            {(id) => <TextInput id={id} type="time" value={settings.dayStart} onChange={(e) => updateSettings({ dayStart: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.dayStart} onValue={(value) => updateSettings({ dayStart: value })} />}
           </Field>
           <Field label="Fin de journée">
-            {(id) => <TextInput id={id} type="time" value={settings.dayEnd} onChange={(e) => updateSettings({ dayEnd: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.dayEnd} onValue={(value) => updateSettings({ dayEnd: value })} />}
           </Field>
           <Field label="Début du déjeuner">
-            {(id) => <TextInput id={id} type="time" value={settings.lunchStart} onChange={(e) => updateSettings({ lunchStart: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.lunchStart} onValue={(value) => updateSettings({ lunchStart: value })} />}
           </Field>
           <Field label="Fin du déjeuner">
-            {(id) => <TextInput id={id} type="time" value={settings.lunchEnd} onChange={(e) => updateSettings({ lunchEnd: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.lunchEnd} onValue={(value) => updateSettings({ lunchEnd: value })} />}
           </Field>
         </div>
+        {badHours ? (
+          <p role="alert" className="mt-3 rounded-xl2 bg-peach-50 px-4 py-3 text-sm text-plum-600 dark:bg-white/5 dark:text-blush-200">
+            La fin doit être après le début : avec ces horaires, le planning ne peut pas être calculé.
+          </p>
+        ) : null}
       </Card>
 
       <Card>
@@ -100,25 +112,76 @@ export function SettingsPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Session de concentration (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={5} max={120} value={settings.focusMinutes} onChange={(e) => updateSettings({ focusMinutes: Number(e.target.value), focusProfile: 'custom' })} />
+              <NumberInput id={id} min={LIMITS.focusMinutes[0]} max={LIMITS.focusMinutes[1]} value={settings.focusMinutes} onValue={(value) => updateSettings({ focusMinutes: value, focusProfile: 'custom' })} />
             )}
           </Field>
           <Field label="Pause courte (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={1} max={30} value={settings.shortBreakMinutes} onChange={(e) => updateSettings({ shortBreakMinutes: Number(e.target.value), focusProfile: 'custom' })} />
+              <NumberInput id={id} min={LIMITS.shortBreakMinutes[0]} max={LIMITS.shortBreakMinutes[1]} value={settings.shortBreakMinutes} onValue={(value) => updateSettings({ shortBreakMinutes: value, focusProfile: 'custom' })} />
             )}
           </Field>
           <Field label="Pause longue (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={5} max={60} value={settings.longBreakMinutes} onChange={(e) => updateSettings({ longBreakMinutes: Number(e.target.value), focusProfile: 'custom' })} />
+              <NumberInput id={id} min={LIMITS.longBreakMinutes[0]} max={LIMITS.longBreakMinutes[1]} value={settings.longBreakMinutes} onValue={(value) => updateSettings({ longBreakMinutes: value, focusProfile: 'custom' })} />
             )}
           </Field>
           <Field label="Sessions avant pause longue">
             {(id) => (
-              <TextInput id={id} type="number" min={1} max={8} value={settings.sessionsBeforeLongBreak} onChange={(e) => updateSettings({ sessionsBeforeLongBreak: Number(e.target.value), focusProfile: 'custom' })} />
+              <NumberInput id={id} min={LIMITS.sessionsBeforeLongBreak[0]} max={LIMITS.sessionsBeforeLongBreak[1]} value={settings.sessionsBeforeLongBreak} onValue={(value) => updateSettings({ sessionsBeforeLongBreak: value, focusProfile: 'custom' })} />
             )}
           </Field>
         </div>
+        <div className="mt-3">
+          <Toggle
+            checked={settings.autoStartBreaks}
+            onChange={(next) => updateSettings({ autoStartBreaks: next })}
+            label="Lancer la pause automatiquement"
+            description="Le minuteur de pause démarre dès la fin d’une session."
+          />
+          <Toggle
+            checked={settings.autoStartFocus}
+            onChange={(next) => updateSettings({ autoStartFocus: next })}
+            label="Lancer la session suivante automatiquement"
+            description="Sinon, le compagnon vous propose de la démarrer."
+          />
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle
+          eyebrow="Paramètres"
+          title="Compagnon 3D"
+          action={
+            <Button
+              size="sm"
+              disabled={!settings.companionEnabled}
+              onClick={() => say({ kind: 'break', mood: 'break', title: 'Aperçu', text: pickLine('break', Date.now() / 1000) })}
+            >
+              Voir un aperçu
+            </Button>
+          }
+        />
+        <Toggle
+          checked={settings.companionEnabled}
+          onChange={(next) => updateSettings({ companionEnabled: next })}
+          label="Afficher le compagnon"
+          description="Il surgit en bas de l’écran à chaque pause, verre d’eau, mouvement ou repas."
+        />
+        <Toggle
+          checked={settings.companionVoice}
+          onChange={(next) => updateSettings({ companionVoice: next })}
+          label="Lire les messages à voix haute"
+          description="Avec la voix française de votre appareil. Désactivé par défaut, pratique au bureau."
+        />
+        {floatingWindowSupported() ? (
+          <Button className="mt-2" size="sm" onClick={() => (floating ? closeFloatingWindow() : void openFloatingWindow())}>
+            {floating ? 'Fermer la fenêtre flottante' : 'Garder le compagnon au premier plan sur mon ordinateur'}
+          </Button>
+        ) : (
+          <p className="mt-2 text-xs text-plum-400 dark:text-blush-200/70">
+            La fenêtre flottante, visible par-dessus vos autres applications, demande Chrome ou Edge sur ordinateur.
+          </p>
+        )}
       </Card>
 
       <Card>
@@ -126,7 +189,7 @@ export function SettingsPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Objectif d’eau (ml)">
             {(id) => (
-              <TextInput id={id} type="number" min={500} max={4000} step={50} value={settings.waterGoalMl} onChange={(e) => updateSettings({ waterGoalMl: Number(e.target.value) })} />
+              <NumberInput id={id} min={LIMITS.waterGoalMl[0]} max={LIMITS.waterGoalMl[1]} step={50} value={settings.waterGoalMl} onValue={(value) => updateSettings({ waterGoalMl: value })} />
             )}
           </Field>
           <Field label="Contenance du verre">
@@ -142,12 +205,12 @@ export function SettingsPage() {
           </Field>
           <Field label="Fréquence des mouvements (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={15} max={180} step={5} value={settings.movementIntervalMinutes} onChange={(e) => updateSettings({ movementIntervalMinutes: Number(e.target.value) })} />
+              <NumberInput id={id} min={LIMITS.movementIntervalMinutes[0]} max={LIMITS.movementIntervalMinutes[1]} step={5} value={settings.movementIntervalMinutes} onValue={(value) => updateSettings({ movementIntervalMinutes: value })} />
             )}
           </Field>
           <Field label="Durée d’un mouvement (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={1} max={10} value={settings.movementDurationMinutes} onChange={(e) => updateSettings({ movementDurationMinutes: Number(e.target.value) })} />
+              <NumberInput id={id} min={LIMITS.movementDurationMinutes[0]} max={LIMITS.movementDurationMinutes[1]} value={settings.movementDurationMinutes} onValue={(value) => updateSettings({ movementDurationMinutes: value })} />
             )}
           </Field>
         </div>
@@ -162,14 +225,14 @@ export function SettingsPage() {
         <SectionTitle eyebrow="Paramètres" title="Jeûne intermittent" />
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Ouverture de la fenêtre">
-            {(id) => <TextInput id={id} type="time" value={settings.eatingStart} onChange={(e) => updateSettings({ eatingStart: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.eatingStart} onValue={(value) => updateSettings({ eatingStart: value })} />}
           </Field>
           <Field label="Fermeture de la fenêtre">
-            {(id) => <TextInput id={id} type="time" value={settings.eatingEnd} onChange={(e) => updateSettings({ eatingEnd: e.target.value })} />}
+            {(id) => <TimeInput id={id} value={settings.eatingEnd} onValue={(value) => updateSettings({ eatingEnd: value })} />}
           </Field>
           <Field label="Rappel avant fermeture (min)">
             {(id) => (
-              <TextInput id={id} type="number" min={10} max={180} step={5} value={settings.lastMealReminderMinutes} onChange={(e) => updateSettings({ lastMealReminderMinutes: Number(e.target.value) })} />
+              <NumberInput id={id} min={LIMITS.lastMealReminderMinutes[0]} max={LIMITS.lastMealReminderMinutes[1]} step={5} value={settings.lastMealReminderMinutes} onValue={(value) => updateSettings({ lastMealReminderMinutes: value })} />
             )}
           </Field>
         </div>

@@ -1,5 +1,6 @@
-import { DEFAULT_SETTINGS, SETTINGS_VERSION } from '@/config/defaults';
+import { DEFAULT_SETTINGS, LIMITS, SETTINGS_VERSION } from '@/config/defaults';
 import type { DateKey, DayRecord, Settings, Task, TimerState } from '@/types';
+import { clamp, isValidTime } from '@/lib/time';
 import { IndexedDbAdapter } from './indexeddb';
 import { MemoryAdapter } from './memory';
 import type { StorageAdapter } from './types';
@@ -43,14 +44,29 @@ export function createEmptyDay(date: DateKey): DayRecord {
   };
 }
 
+const TIME_KEYS = ['dayStart', 'dayEnd', 'lunchStart', 'lunchEnd', 'eatingStart', 'eatingEnd'] as const;
+
+/** Une valeur illisible (heure vide, nombre hors bornes) ne doit jamais bloquer l'ouverture. */
+function sanitizeSettings(settings: Settings): Settings {
+  const next = { ...settings };
+  for (const key of TIME_KEYS) {
+    if (!isValidTime(next[key])) next[key] = DEFAULT_SETTINGS[key];
+  }
+  for (const key of Object.keys(LIMITS) as Array<keyof typeof LIMITS>) {
+    const [min, max] = LIMITS[key];
+    next[key] = Number.isFinite(next[key]) ? clamp(next[key], min, max) : DEFAULT_SETTINGS[key];
+  }
+  return next;
+}
+
 export function mergeSettings(stored: Partial<Settings> | undefined): Settings {
   if (!stored) return { ...DEFAULT_SETTINGS };
-  return {
+  return sanitizeSettings({
     ...DEFAULT_SETTINGS,
     ...stored,
     version: SETTINGS_VERSION,
     notifications: { ...DEFAULT_SETTINGS.notifications, ...(stored.notifications ?? {}) },
-  };
+  });
 }
 
 export async function loadSettings(): Promise<Settings> {

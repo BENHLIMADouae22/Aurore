@@ -1,4 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
+import { CompanionDock } from '@/components/companion/CompanionDock';
 import { AppShell } from '@/components/layout/AppShell';
 import { Dashboard } from '@/pages/Dashboard';
 import { Planning } from '@/pages/Planning';
@@ -31,26 +33,31 @@ function Shell() {
   if (!settings.onboarded) return <Onboarding />;
 
   return (
-    <AppShell>
-      <Routes>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/planning" element={<Planning />} />
-        <Route path="/concentration" element={<Focus />} />
-        <Route path="/hydratation" element={<Hydration />} />
-        <Route path="/mouvements" element={<Movements />} />
-        <Route path="/jeune" element={<Fasting />} />
-        <Route path="/statistiques" element={<Stats />} />
-        <Route path="/parametres" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </AppShell>
+    <>
+      <AppShell>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/planning" element={<Planning />} />
+          <Route path="/concentration" element={<Focus />} />
+          <Route path="/hydratation" element={<Hydration />} />
+          <Route path="/mouvements" element={<Movements />} />
+          <Route path="/jeune" element={<Fasting />} />
+          <Route path="/statistiques" element={<Stats />} />
+          <Route path="/parametres" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AppShell>
+      <CompanionDock />
+    </>
   );
 }
 
 export function App() {
   return (
-    <AppProvider>
-      <Shell />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <Shell />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
