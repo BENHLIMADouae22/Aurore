@@ -1,0 +1,22 @@
+{
+  "name": "Aurore — ma journée sereine",
+  "short_name": "Aurore",
+  "description": "Concentration, pauses actives, hydratation et jeûne intermittent, pour une journée de bureau plus douce.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF4EE",
+  "theme_color": "#DA8F98",
+  "lang": "fr-FR",
+  "categories": ["health", "lifestyle", "productivity"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Boire un verre", "url": "./index.html#/hydratation" },
+    { "name": "Bouger 3 minutes", "url": "./index.html#/mouvements" }
+  ]
+}
